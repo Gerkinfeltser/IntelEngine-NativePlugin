@@ -612,6 +612,7 @@
   "Lines before a profile refresh": "Répliques avant actualisation",
   "Number of dialogue lines per NPC before triggering a bio update. Counter resets after each update.": "Nombre de répliques par PNJ avant de déclencher une mise à jour de la biographie. Le compteur repart à zéro après chaque mise à jour.",
   "Quest kinds": "Genres de quêtes",
+  "Quests": "Quêtes",
   "Clear out enemies": "Éliminer des ennemis",
   "A bounty on what lives at a place. Off: no bounty, and no master of a place to kill inside a town's story.": "Une prime sur ce qui vit en un lieu. Désactivé : pas de prime, et pas de maître des lieux à abattre dans une histoire de ville.",
   "Rescue someone": "Secourir quelqu'un",
