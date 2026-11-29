@@ -511,6 +511,25 @@ namespace IntelEngine::Arcs {
         return Stays::No;
     }
 
+    // What someone asks of the player in talk (the AskPlayerForHelp action). Until 4.0.3 each asking opened an errand of
+    // its own in the journal ("bring Hulda Ale"): one step, the same every time. (The user, 2026-11-29: "flat quests
+    // should be composed into larger ones to be more immersive. nobody wants repetitiveness"; "there shall be no boring
+    // quests"; "a quest is a quest".) Now the asking is where a story begins, written like every other story, or it
+    // stays talk.
+    // (The numbers are the REQ_ numbers of IntelEngine_Threads.)
+    enum class Ask : std::uint8_t { None = 0, FindPerson = 1, BringItem = 2, EscortMe = 4, DeliverWord = 5 };
+    // Only being taken somewhere stays what it was: the one who asked walks with the player to the place. That is time
+    // on the road together, which no story's step gives yet, and not an errand run alone.
+    inline constexpr bool SeedsStory(Ask a) { return a == Ask::FindPerson || a == Ask::BringItem || a == Ask::DeliverWord; }
+    // Where such a story is told from. Someone of a town, asked in that town: one of the town's own stories, held to
+    // the town like any other. Anyone else (a companion on the road, a traveller, somebody away from home): the story
+    // of someone who is with the player wherever that is, as the director's choice is.
+    inline constexpr bool AskedFromAfar(bool ofATown, bool playerInThatTown) { return !(ofATown && playerInThatTown); }
+    // When no tale comes of a request (the writer failed three times, its people were taken meanwhile), the town's
+    // story falls back to one of the fixed ones. Not what grew from an asking in talk: a theft of the town's own,
+    // offered a minute after "could you bring me some ale", answers nothing. That stays talk.
+    inline constexpr bool PatternInstead(bool askedInTalk) { return !askedInTalk; }
+
     // The steps of an arc: a tale's own graph, else its pattern's table.
     inline std::span<const Node> NodesOf(const Arc& a) {
         if (!a.graph.empty()) return a.graph;

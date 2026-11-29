@@ -377,6 +377,20 @@ static void WhoGoes() {
     Require(StaysPut(stranger) == Stays::OutOfTown, "and never beyond its houses");
     stranger.with = true;
     Require(StaysPut(stranger) == Stays::No, "a stranger with trouble may take a chance on the stranger beside them");
+    // What someone asks of the player in talk (4.0.3): the beginning of a story, never an errand of its own.
+    Require(SeedsStory(Ask::BringItem) && SeedsStory(Ask::FindPerson) && SeedsStory(Ask::DeliverWord),
+            "to bring something, to find someone, to speak with someone: each is where a story begins");
+    Require(!SeedsStory(Ask::EscortMe), "being taken somewhere stays what it is: they walk with the player");
+    Require(!SeedsStory(Ask::None) && !SeedsStory(static_cast<Ask>(3)) && !SeedsStory(static_cast<Ask>(6)),
+            "and nothing else is an asking in talk (a threat, a rescue: the engine's own, not the action's)");
+    Require(static_cast<int>(Ask::FindPerson) == 1 && static_cast<int>(Ask::BringItem) == 2 && static_cast<int>(Ask::EscortMe) == 4 &&
+                static_cast<int>(Ask::DeliverWord) == 5,
+            "the numbers are the script's REQ_ numbers");
+    Require(!AskedFromAfar(true, true), "asked by someone of the town, in that town: one of the town's own stories");
+    Require(AskedFromAfar(true, false), "asked by someone away from home: the story of someone who is with the player");
+    Require(AskedFromAfar(false, false) && AskedFromAfar(false, true), "so is one asked by somebody with no town at all");
+    Require(!PatternInstead(true), "no tale came of what was asked in talk: no theft of the town's in its stead");
+    Require(PatternInstead(false), "a town's own story still falls back to a fixed one");
     // Time skipped is not time played.
     Require(!PlayedEnough(30.0f, kTownLingerPlayed) && PlayedEnough(kTownLingerPlayed, kTownLingerPlayed),
             "a town's story begins after four minutes of play there, not after two hours waited through");

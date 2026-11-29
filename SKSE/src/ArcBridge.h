@@ -123,6 +123,11 @@ namespace IntelEngine {
          *  it is read, 0 nothing decided (the window asks), 1 the player took it on, 2 the player said no. */
         void ReadOffer(std::uint32_t id);
         int OfferSpoken(std::uint32_t id);
+        /** The same for what someone asked of the player in talk (IntelEngine_Threads.AskPlayerForHelp), which is no
+         *  story of the book: read by the one who asked. RequestSpoken: -1 while it is read, 0 nothing decided (the
+         *  window asks), 1 yes, 2 no. */
+        void ReadRequest(RE::FormID who, const std::string& asked);
+        int RequestSpoken(RE::FormID who);
         /** While a save comes in: the tables and first lookups a session's first story request used to fill in the
          *  middle of play (each the better part of a millisecond on a large mod list). Game thread. */
         void WarmUp();
@@ -240,7 +245,15 @@ namespace IntelEngine {
             bool fromAfar = false;
             bool otherHold = false;   // from another hold: counted, so that it stays rare (FarComerLately)
             bool rumored = false;     // nobody comes to the player with it: it is talk in town, and the player may go to them
+            // What they asked of the player in talk a moment ago ("to bring them Ale"; RequestAsked): the story begins
+            // there and `why` is the reason they gave. Such a story is that or nothing: no fixed story in its stead.
+            std::string asked;
+            RE::FormID about = 0;     // whoever they named in the asking: offered to the writer first among the town
         };
+        /** What someone asked of the player in talk becomes the seed of a story (4.0.3): through RequestTale, by its
+         *  rules of pace and quiet, with them as its asker. False when no story can begin now: then it stays talk and
+         *  nothing is noted anywhere. Main thread. */
+        bool RequestAsked(RE::Actor* asker, const std::string& asked, const std::string& why, RE::FormID about);
         /** Someone came to the player from another hold with a story within this many game days. Any thread. */
         bool FarComerLately(float days) const;
         /** The offer of someone who came from another hold could not go out now: tried again in an hour. */

@@ -99,6 +99,15 @@ CASES = {
     "a spouse in the cast": (dict(case(), people=[PEOPLE[0], dict(PEOPLE[1], heart="Married to Ada.")] + PEOPLE[2:]),
                              {"has": ["With Ada: Married to Ada.", "note is fact"], "not": [HEART]}),
     "a reason of their own": (case(why="Ysolda owes Ada for the mammoth tusk.", kind="visit"), {"has": ["# Why this story begins now", "mammoth tusk"], "not": [HEART]}),
+    # What someone asked in talk (4.0.3): the story begins at the asking, nobody "comes", and the director's own
+    # section ("a reason of their own to come") is not there.
+    "asked in talk": (case(asked="to bring them Ale", asked_why="the guards drank the cellar dry"),
+                      {"has": ["# What Ysolda has just asked", "asked Ada to bring them Ale.", 'The reason they gave: "the guards drank the cellar dry"',
+                               "is talking with Ada right now", "no arriving and no greeting"],
+                       "not": [HEART, "# Why this story begins now", "is about to come to Ada", "travels to find"]}),
+    "asked in talk, no reason given": (case(asked="to find Carlotta Valentia for them", asked_why=""),
+                                       {"has": ["asked Ada to find Carlotta Valentia for them."], "not": ["The reason they gave", "is about to come to Ada"]}),
+    "nothing asked": (case(), {"has": ["is about to come to Ada and ask for help"], "not": ["has just asked", "is talking with Ada right now"]}),
     "a second attempt": (case(fix="step s2: no way from it leads to an ending", previous="{}"), {"has": ["no way from it leads to an ending"], "not": [HEART]}),
 }
 
