@@ -401,6 +401,7 @@ namespace IntelEngine {
             bool afar = false;             // the director's: the asker comes to the player wherever the player is
             bool otherHold = false;        // ... from another hold
             bool heart = false;            // a story of the heart between the asker and the player (Hearts.h)
+            bool asked = false;            // it grows from what the asker asked of the player in talk: that story or none
             std::uint32_t sequelOf = 0;    // the earlier tale whose open end this one takes up, 0 = none
             std::vector<RE::FormID> bios;  // whose bio summaries the worker adds (file reads stay off the game thread)
         };
@@ -422,6 +423,31 @@ namespace IntelEngine {
         return onItsWay;
     }
 
+    bool ArcBridge::RequestAsked(RE::Actor* asker, const std::string& asked, const std::string& why, RE::FormID about) {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!asker || !player || asked.empty()) return false;
+        TaleSeed seed;
+        seed.kind = "asked";
+        seed.asked = asked;
+        seed.why = why;
+        seed.about = about;
+        {
+            const Folk* me = FolkOf(asker->GetFormID());
+            auto* cell = player->GetParentCell();
+            auto* here = TownOfLoc(cell && cell->GetLocation() ? cell->GetLocation() : player->GetCurrentLocation());
+            seed.fromAfar = A::AskedFromAfar(me != nullptr, me && here && here->GetFormID() == me->town);
+        }
+        const char* name = GameText::In(asker->GetDisplayFullName());
+        const bool onItsWay = RequestTale(asker, {}, &seed);
+        if (onItsWay) {
+            logger::info("Tales: what {} asked in talk ({}) goes to the writer as the beginning of a story{}", name ? name : "?", asked,
+                         seed.fromAfar ? " (they are not at home here)" : "");
+        } else {
+            logger::info("Tales: what {} asked in talk ({}) stays talk: no story can begin now, nothing is noted", name ? name : "?", asked);
+        }
+        return onItsWay;
+    }
+
 // A pause of the gathering: when this frame's share has passed the limit, the rest waits for the next frame. A save
 // loaded in between ends the job (the people and places in hand were another game's).
 #define IE_TALE_PAUSE(limit)                                                                                          \
@@ -439,6 +465,8 @@ namespace IntelEngine {
     FrameJob ArcBridge::GatherTale(RE::Actor* asker, std::string written, std::optional<TaleSeed> seedOwned, bool* answer) {
         const TaleSeed* taleSeed = seedOwned ? &*seedOwned : nullptr;
         const bool afar = taleSeed && taleSeed->fromAfar;
+        // What the asker asked of the player in talk a moment ago (RequestAsked): they stand with the player already.
+        const bool asked = taleSeed && !taleSeed->asked.empty();
         // `written`: a tale given as JSON (test hook ArcDebugTaleFile) instead of one asked of the model.
         if (!asker || (written.empty() && !SkyrimNetAPI::SendCustomPromptToLLM)) co_return;
         if (written.empty() && NPCIndex::BlockedForStories(asker)) {
@@ -483,8 +511,9 @@ namespace IntelEngine {
         if (afar) {
             // The player's own setting for who may cross holds to seek them out holds here too (the offer travels as
             // such a visit): asked before anything is written. Lod of Falkreath had a whole story written and was
-            // then turned back on the road by it (2026-11-19).
-            {
+            // then turned back on the road by it (2026-11-19). Not asked of someone who is talking with the player
+            // right now: they crossed no hold for this.
+            if (!asked) {
                 auto* index = NPCIndex::GetSingleton();
                 auto* pc = RE::PlayerCharacter::GetSingleton();
                 const std::string playerHold = pc ? NPCIndex::GetNPCHoldName(pc) : std::string();
@@ -664,7 +693,8 @@ namespace IntelEngine {
         request->rumored = taleSeed && taleSeed->rumored && !afar;
         request->pool.rumored = request->rumored && written.empty();
         request->afar = afar;
-        request->otherHold = taleSeed && taleSeed->otherHold;
+        request->otherHold = taleSeed && taleSeed->otherHold && !asked;
+        request->asked = asked;
         const auto atPeople = std::chrono::steady_clock::now();   // choosing among the town is timed from here
         // ---- the people: the asker, then those of the town the game ties to them, then the town's known faces
         struct Candidate {
@@ -692,6 +722,8 @@ namespace IntelEngine {
             if (f.home) score += 2;
             // Those an open end is about come first among the people offered, so the writer can use them.
             if (std::find(dueCast.begin(), dueCast.end(), f.ref) != dueCast.end()) score += 50;
+            // So does whoever the asker named when they asked the player for help in talk ("find Sigurd for me").
+            if (asked && taleSeed->about && f.ref == taleSeed->about) score += 50;
             // Somebody the game still has a quest for comes last among the people offered: used when the town has too
             // few others, and again freely once that quest is done (a story may then grow out of how it ended). The
             // writer was told to keep clear of such a quest and still built a story on Mallus Maccius and the
@@ -1021,7 +1053,9 @@ namespace IntelEngine {
         // none while one is open.
         std::string heartLean;
         bool secondChance = false;
-        if (written.empty() && !recentHeart) {
+        // (Not when the story grows from what they just asked in talk: that asking is its beginning, and nothing else
+        // leans on it.)
+        if (written.empty() && !recentHeart && !asked) {
             const auto wants = HeartBridge::LeanFor(asker);
             switch (wants) {
                 case Hearts::Lean::Courtship: heartLean = "courtship"; break;
@@ -1281,7 +1315,9 @@ namespace IntelEngine {
                 "a song, a carving or a dish that someone claims as their own and is not",
             };
             std::string beginning;
-            if (written.empty() && heartLean.empty() && !dueId) {
+            // (Not a story that grows from what was asked in talk: the asking is its beginning. Dealt one as well, the
+            // first such request of 2026-11-29 went to the writer with two beginnings.)
+            if (written.empty() && heartLean.empty() && !dueId && !asked) {
                 const auto base = static_cast<std::size_t>(std::hash<std::string>{}(PlayerName()));
                 beginning = kBeginnings[(base + talesSoFar) % std::size(kBeginnings)];
                 logger::info("Tales: this one begins from: {}", beginning);
@@ -1396,7 +1432,20 @@ namespace IntelEngine {
             logger::info("Tales: {} {}", GameText::In(asker->GetDisplayFullName()),
                          knowsPlayer >= 2 ? "has had to do with the player before" : knowsPlayer == 1 ? "has heard of the player in town" : "is a stranger to the player");
         }
-        if (taleSeed && !taleSeed->why.empty()) {
+        const auto clipped = [](std::string s, std::size_t most) {
+            if (s.size() > most) {
+                std::size_t n = most;
+                while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+                s.resize(n);
+            }
+            return s;
+        };
+        if (asked) {
+            // What they asked of the player in talk, and the reason they gave: the story begins there (the prompt's
+            // own section; they are with the player, so nobody "comes" and nobody travelled).
+            ctx["asked"] = clipped(taleSeed->asked, 300);
+            ctx["asked_why"] = clipped(taleSeed->why, 600);
+        } else if (taleSeed && !taleSeed->why.empty()) {
             // The candidate analyser's view of them: the reason this story begins now must come from it.
             std::string why = taleSeed->why;
             if (why.size() > 3000) {
@@ -1407,7 +1456,7 @@ namespace IntelEngine {
             ctx["why"] = why;
             ctx["kind"] = taleSeed->kind;
         }
-        if (afar && player) {
+        if (afar && player && !asked) {
             auto* cell = player->GetParentCell();
             auto* loc = cell && cell->GetLocation() ? cell->GetLocation() : player->GetCurrentLocation();
             std::string where = loc && GameText::In(loc->GetFullName()) ? GameText::In(loc->GetFullName()) : "";
@@ -1526,6 +1575,12 @@ namespace IntelEngine {
             if (request->rumored) {
                 // It would have begun as talk in town: with no tale there is no talk, and nobody comes instead.
                 logger::info("Tales: no tale ({}); nothing goes round", why);
+                return;
+            }
+            if (!A::PatternInstead(request->asked)) {
+                // It would have grown from what they asked in talk: a theft or a quarrel of the town's own, offered a
+                // minute after "could you bring me some ale", is no answer to that. It stays what it was, talk.
+                logger::info("Tales: no tale ({}); what {} asked stays talk, nothing is noted", why, NameOf(request->asker));
                 return;
             }
             logger::info("Tales: no tale ({}); the town's story falls back to a pattern", why);
@@ -1872,6 +1927,10 @@ namespace IntelEngine {
 
     namespace {
         constexpr std::uint8_t kOfferNode = 0xFE;   // SendJudge's "step" for the reading of an offer
+        constexpr std::uint8_t kRequestNode = 0xFD;   // and for what someone asked in talk: its "id" is the one who asked
+        // What was read of each such asking: the answer (-1 being read, 0 nothing decided, 1 yes, 2 no) and when the
+        // reading began. Under the bridge's lock.
+        std::unordered_map<RE::FormID, std::pair<int, float>> g_requestRead;
     }
 
     void ArcBridge::ReadOffer(std::uint32_t id) {
@@ -1901,6 +1960,33 @@ namespace IntelEngine {
         // A reading that never came back is nothing decided.
         if (pending.offerSpoken == -1 && RealNow() - pending.offerReadAt > 25.0f) pending.offerSpoken = 0;
         return pending.offerSpoken == -2 ? 0 : pending.offerSpoken;
+    }
+
+    // What someone asked of the player in talk is answered in talk too, like a story's offer: a quest is a quest, and
+    // the window is for when nothing was said (the user, 2026-11-29). The same reader, the same two answers.
+    void ArcBridge::ReadRequest(RE::FormID who, const std::string& asked) {
+        if (!who) return;
+        std::scoped_lock lock(m_mutex);
+        auto& read = g_requestRead[who];
+        if (read.first == -1 && RealNow() - read.second < 25.0f) return;   // being read
+        if (!SkyrimNetAPI::SendCustomDecisionToLLM && !SkyrimNetAPI::SendCustomPromptToLLM) {
+            read = {0, RealNow()};
+            return;
+        }
+        read = {-1, RealNow()};
+        const std::string player = PlayerName();
+        SendJudge(who, kRequestNode, who, "whether to take on what " + NameOf(who) + " has just asked of " + player + ": to " + asked,
+                  {player + " says yes: they will do it, look into it, or help.", player + " says no: they will not do it, or not now.", std::string()},
+                  false, true, 150.0f);
+    }
+
+    int ArcBridge::RequestSpoken(RE::FormID who) {
+        std::scoped_lock lock(m_mutex);
+        const auto it = g_requestRead.find(who);
+        if (it == g_requestRead.end()) return 0;
+        // A reading that never came back is nothing decided.
+        if (it->second.first == -1 && RealNow() - it->second.second > 25.0f) it->second.first = 0;
+        return it->second.first;
     }
 
     // ------------------------------------------------------------------ a decision already spoken
@@ -2087,6 +2173,15 @@ namespace IntelEngine {
         std::scoped_lock lock(m_mutex);
         const auto* a = m_book.Find(id);
         auto it = m_pending.find(id);
+        if (node == kRequestNode) {
+            // The player's answer to what someone asked in talk (the "id" is the one who asked).
+            const auto read = g_requestRead.find(id);
+            if (read == g_requestRead.end() || read->second.first != -1) return;
+            read->second.first = turn == 0 ? 1 : turn == 1 ? 2 : 0;
+            logger::info("Storylines: what {} asked, answered in talk: {}", NameOf(id),
+                         turn == 0 ? "the player said yes" : turn == 1 ? "the player said no" : "nothing was decided: the window asks");
+            return;
+        }
         if (node == kOfferNode) {
             // The player's answer to an offer, as read from the talk.
             if (!a || a->phase != A::Phase::Planned || it == m_pending.end() || it->second.offerSpoken != -1) return;

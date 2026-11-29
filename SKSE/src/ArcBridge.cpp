@@ -4150,6 +4150,19 @@ namespace IntelEngine {
             seed.otherHold = reach >= 2;
             return ArcBridge::GetSingleton()->RequestTale(giver, {}, &seed);
         }
+        // What someone asked of the player in talk (IntelEngine_Threads.AskPlayerForHelp, 4.0.3): the beginning of a
+        // story written like every other, or nothing. `request` is the script's REQ_ number of what was asked; `asked`
+        // reads on from "asked the player" ("to bring them Ale"); `about` is whoever they named, or none. -1: this
+        // kind of asking keeps its own way (being taken somewhere, Arcs::SeedsStory); 0: no story can begin now, it
+        // stays talk; 1: a story is being written from it.
+        std::int32_t ArcRequestAsked(RE::StaticFunctionTag*, RE::Actor* asker, std::int32_t request, RE::BSFixedString asked, RE::BSFixedString why,
+                                     RE::Actor* about) {
+            if (request < 0 || request > 255 || !Arcs::SeedsStory(static_cast<Arcs::Ask>(request))) return -1;
+            if (!asker) return 0;
+            const std::string what = asked.c_str() ? GameText::In(asked.c_str()) : "";
+            const std::string reason = why.c_str() ? GameText::In(why.c_str()) : "";
+            return ArcBridge::GetSingleton()->RequestAsked(asker, what, reason, about ? about->GetFormID() : 0) ? 1 : 0;
+        }
         std::int32_t ArcOfActor(RE::StaticFunctionTag*, RE::Actor* actor) {
             return actor ? static_cast<std::int32_t>(ArcBridge::GetSingleton()->ArcOf(actor->GetFormID())) : 0;
         }
@@ -4180,6 +4193,13 @@ namespace IntelEngine {
         // of it (-1 being read, 0 nothing decided, 1 yes, 2 no).
         void ArcReadOffer(RE::StaticFunctionTag*, std::int32_t id) { ArcBridge::GetSingleton()->ReadOffer(U(id)); }
         std::int32_t ArcOfferSpoken(RE::StaticFunctionTag*, std::int32_t id) { return ArcBridge::GetSingleton()->OfferSpoken(U(id)); }
+        // The same for what someone asked of the player in talk (a request of IntelEngine_Threads, no story of the book).
+        void RequestReadAnswer(RE::StaticFunctionTag*, RE::Actor* who, RE::BSFixedString asked) {
+            if (who) ArcBridge::GetSingleton()->ReadRequest(who->GetFormID(), asked.c_str() ? std::string(GameText::In(asked.c_str())) : std::string());
+        }
+        std::int32_t RequestAnswerSpoken(RE::StaticFunctionTag*, RE::Actor* who) {
+            return who ? ArcBridge::GetSingleton()->RequestSpoken(who->GetFormID()) : 0;
+        }
         // What only scripts can read of someone's heart (other mods keep it in script storage): Hearts.h, HeartBridge.
         void ArcHeart(RE::StaticFunctionTag*, RE::Actor* who, std::int32_t sparked, std::int32_t stance, std::int32_t withChild,
                       bool childIsPlayers, std::int32_t children, bool playersChild, float refusedAt) {
@@ -4310,6 +4330,7 @@ namespace IntelEngine {
         a_vm->RegisterFunction("ArcSpiritGone", script, ArcSpiritGone); ++count;
         a_vm->RegisterFunction("ArcSpiritRest", script, ArcSpiritRest); ++count;
         a_vm->RegisterFunction("ArcRequestRescue", script, ArcRequestRescue); ++count;
+        a_vm->RegisterFunction("ArcRequestAsked", script, ArcRequestAsked); ++count;
         a_vm->RegisterFunction("ArcOfActor", script, ArcOfActor); ++count;
         a_vm->RegisterFunction("ArcThugPlaced", script, ArcThugPlaced); ++count;
         a_vm->RegisterFunction("ArcAmbushDone", script, ArcAmbushDone); ++count;
@@ -4326,6 +4347,8 @@ namespace IntelEngine {
         a_vm->RegisterFunction("ArcQuietNow", script, ArcQuietNow); ++count;
         a_vm->RegisterFunction("ArcReadOffer", script, ArcReadOffer); ++count;
         a_vm->RegisterFunction("ArcOfferSpoken", script, ArcOfferSpoken); ++count;
+        a_vm->RegisterFunction("RequestReadAnswer", script, RequestReadAnswer); ++count;
+        a_vm->RegisterFunction("RequestAnswerSpoken", script, RequestAnswerSpoken); ++count;
         a_vm->RegisterFunction("ArcEarshot", script, ArcEarshot); ++count;
         a_vm->RegisterFunction("ArcStoriesOn", script, ArcStoriesOn); ++count;
         a_vm->RegisterFunction("ArcStorySwitches", script, ArcStorySwitches); ++count;
