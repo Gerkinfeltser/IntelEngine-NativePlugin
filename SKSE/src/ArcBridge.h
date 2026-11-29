@@ -313,6 +313,7 @@ namespace IntelEngine {
             float chooseHold = -1.0f;   // real seconds: no choice popup before this
             float giveHold = -1.0f;
             float sceneUntil = -1.0f;    // real seconds: a scene among the cast in front of the player
+            RE::FormID spotless = 0;     // a home searched for a place to hide a prop in, and none found: not searched again
             RE::FormID checkedCell = 0;  // the interior last looked at for the culprit's home, and what it was
             bool homeHere = false;
             std::uint8_t homeOf = 0;     // a tale: whose home that interior is (role), 0 = nobody's of the cast

@@ -1101,7 +1101,18 @@ static void Captive() {
     Require(errorsOf(j, TownThatHolds()).find("no step frees them") != std::string::npos, "held, and never freed");
     j = Taken();
     j["people"][1].erase("held");
-    Require(errorsOf(j, TownThatHolds()).find("nobody of the story is held") != std::string::npos, "a step that frees nobody");
+    {
+        // Freed in a step and never marked as held: mended when the step's person may be held and the steps name one
+        // place that keeps prisoners (the slip that cost a whole tale, 2026-11-29).
+        const auto mended = Tales::Compile(j, TownThatHolds());
+        Require(mended.ok && mended.arc.captive != 0 && mended.arc.captiveSite != 0 &&
+                    mended.notes.find("taken as held at Embershard Mine") != std::string::npos,
+                "freed in a step and not marked as held: mended");
+        Require(mended.arc.captive == Tales::Compile(Taken(), TownThatHolds()).arc.captive, "the same one as when it was written right");
+    }
+    Require(errorsOf(j, Town()).find("nobody of the story is held") != std::string::npos, "not mended for someone the town cannot do without");
+    j["steps"][2]["place"] = "d1";   // the step itself names a place that keeps no prisoners
+    Require(errorsOf(j, TownThatHolds()).find("nobody of the story is held") != std::string::npos, "nor at a place that keeps no prisoners");
     j = Taken();
     j["steps"][2]["who"] = "p2";
     Require(errorsOf(j, TownThatHolds()).find("the one who is held") != std::string::npos, "the one to free is the one held");

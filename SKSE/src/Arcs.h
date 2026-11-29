@@ -778,6 +778,15 @@ namespace IntelEngine::Arcs {
             return {};
         }
 
+        // Whether a story of this kind is still on record in this save, however it went (offered is told). The
+        // fixed stories are what a town falls back to when its own tale could not be written; one of them coming
+        // round again is the very sameness the tales are there to end, so each is chosen by itself only while the
+        // book does not remember one (it keeps the last kMaxKept stories).
+        bool Told(Pattern p) const {
+            for (const auto& a : all) if (a.pattern == p) return true;
+            return false;
+        }
+
         std::uint32_t Plan(Arc a, float now) {
             if (!Refusal(a).empty()) return 0;
             a.id = nextId++;

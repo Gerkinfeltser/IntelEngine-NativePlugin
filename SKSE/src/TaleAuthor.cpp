@@ -42,7 +42,8 @@ namespace IntelEngine {
         constexpr float kTalkWindow = 300.0f;      // the conversation read: its lines of the last five minutes
         constexpr std::size_t kTalkLines = 16;
         constexpr std::size_t kPoolSize = 10;      // the asker and up to nine others
-        constexpr float kWriteTimeout = 150.0f;    // real seconds a tale may take to be written
+        constexpr int kDrafts = 3;                 // a tale is asked for, and asked again with what was wrong, this often
+        constexpr float kWriteTimeout = 260.0f;    // real seconds a tale may take to be written (a first draft took 86 s, a second 23)
 
         std::string NameOf(RE::FormID id) {
             auto* form = id ? RE::TESForm::LookupByID(id) : nullptr;
@@ -1550,11 +1551,14 @@ namespace IntelEngine {
         auto result = Tales::Compile(json, request->pool);
         if (!result.ok) {
             logger::info("Tales: the tale (attempt {}) does not hold: {}", attempt + 1, result.errors);
-            if (attempt == 0) {
-                AsyncDispatch::Submit([this, request, errors = result.errors, text]() { SendTale(request, 1, errors, text); });
+            // Asked again with what was wrong, twice at most. One retry was not enough where the second draft made a
+            // new slip of its own (2026-11-29: an item given to somebody who was not of the tale's people, then a step
+            // that freed someone nobody had marked as held; a story with three endings was thrown away for it).
+            if (attempt < kDrafts - 1) {
+                AsyncDispatch::Submit([this, request, attempt, errors = result.errors, text]() { SendTale(request, attempt + 1, errors, text); });
                 return;
             }
-            return fallback("the tale did not hold twice");
+            return fallback("the tale did not hold three times");
         }
         if (!result.notes.empty()) logger::info("Tales: mended: {}", result.notes);
         // Time passed while it was written: everyone must still be free.

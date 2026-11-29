@@ -86,7 +86,7 @@ namespace IntelEngine::SettingsBridge {
                 Bool("typeMessage", "stories", "type_message", true, S, "Story type: a message is delivered", "",
                      kToggleStoryEvent, "message"),
                 Bool("typeQuest", "stories", "type_quest", true, S, "Story type: someone has work for you",
-                     "People who need your help. Off: nobody brings you their trouble, and no story of the town begins.",
+                     "People who need your help: what someone asks of you in talk, a quest, a story of the town. Off: none of it begins and nothing new goes into your journal; what is open already goes on.",
                      kToggleStoryEvent, "quest"),
                 Bool("typeAmbush", "stories", "type_ambush", true, S, "Story type: an ambush",
                      "Someone with a grudge lies in wait on the road. Off: no ambush inside a town's story either.", kToggleStoryEvent, "ambush"),
