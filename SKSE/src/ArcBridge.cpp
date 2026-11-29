@@ -823,8 +823,15 @@ namespace IntelEngine {
             if (n.kind == A::Kind::Reach && n.who) {
                 if (auto* door = HomeDoorOf(a.cast[n.who])) return door;
             }
-        } else if (n.kind == A::Kind::Have && n.prop < A::kProps && a.propAt[n.prop]) {
+        } else if (n.kind == A::Kind::Have && n.prop < A::kProps) {
             if (auto* at = refOf(a.propAt[n.prop]); at && !at->As<RE::Actor>() && Points(at)) return at;
+            // What a thief took lies among the thief's things, and it is put there when the player walks into that
+            // home. Until then the journal leads to the home, by its door, as a tale's does. It used to lead to the
+            // thief, wherever in town they were: a player followed it to Sigurd at his drink in the inn, found
+            // nothing on him or near him, and had no word of where to look (a report, 2026-11-29).
+            if (a.pattern == A::Pattern::Thief && !a.propAt[n.prop] && n.marker == A::RCulprit) {
+                if (auto* door = HomeDoorOf(a.cast[A::RCulprit])) return door;
+            }
         }
         const RE::FormID person = n.marker != A::RNone ? a.cast[n.marker] : 0u;
         if (auto* who = refOf(person); Points(who)) return who;
@@ -888,17 +895,21 @@ namespace IntelEngine {
             }
         }
         std::vector<A::Pattern> tries;
-        A::Pattern last = A::Pattern::None;
-        {
-            std::scoped_lock lock(m_mutex);
-            last = m_book.lastPattern;
-        }
         if (pattern > 0 && pattern <= A::kPatterns) {
             tries.push_back(static_cast<A::Pattern>(pattern));
         } else {
-            // Whichever fits, never the kind that ran last.
+            // Whichever fits, never the kind that ran last, and none this save still remembers having told: a fixed
+            // story is what is left when a tale could not be written, and the same one twice in a playthrough is what
+            // the tales are there to end (the user, 2026-11-29: "shouldn't be a fixed repetitive thing"). With all
+            // three told there is no story this time, and the town's next asking is for a tale again.
+            std::scoped_lock lock(m_mutex);
             for (const auto p : {A::Pattern::Thief, A::Pattern::Feud, A::Pattern::Murder}) {
-                if (p != last) tries.push_back(p);
+                if (p != m_book.lastPattern && !m_book.Told(p)) tries.push_back(p);
+            }
+            if (tries.empty()) {
+                logger::info("Arcs: no arc for {}: every fixed story has been told in this save; the town's next story is asked of the author again",
+                             GameText::In(asker->GetDisplayFullName()));
+                return 0;
             }
         }
         for (const auto p : tries) {
@@ -1651,17 +1662,83 @@ namespace IntelEngine {
     }
 
     namespace {
-        // Where a prop is hidden in someone's home (the player is in it, so its references are loaded): a container
-        // of theirs that keeps what is put in it (not a respawning one), unlocked first; else their bed, to lie on.
+        // Where a prop is hidden in someone's home (the player is in it, so its references are loaded): among their
+        // things, where a hand can reach it. A container of theirs that keeps what is put in it, unlocked first, their
+        // very own before the household's, and of those the one nearest their bed; else their bed, to lie on; else a
+        // container of theirs that the game empties with time (a story is over long before a home is); else any bed
+        // of the home.
+        //
+        // "Theirs, and the first of the best" was all that was asked at first. In a shop that is nearly everything in
+        // the room: in Belethor's, where his wood-hand Sigurd sleeps, 35 containers tied on a modlist with three mods
+        // that furnish the shop, among them sacks laid up high for show; the unmodded game keeps the trader's own
+        // chest under that floor (a player's report, 2026-11-29: "can't find Hulda's jewelry"). So what is taken stands
+        // by ground a person walks on, and the nearest to their own bed wins: the thing is "among their things".
         struct Spot {
             RE::TESObjectREFR* ref = nullptr;
             bool floor = false;
         };
+
+        struct Ground {
+            RE::NiPoint3 a, b, c;
+        };
+
+        // The floor of a cell as the game's own pathfinding knows it. Empty when the cell has none.
+        std::vector<Ground> GroundOf(RE::TESObjectCELL* cell) {
+            std::vector<Ground> out;
+            auto* navs = cell ? cell->GetRuntimeData().navMeshes : nullptr;
+            if (!navs) return out;
+            for (auto& mesh : navs->navMeshes) {
+                if (!mesh) continue;
+                const auto& vertices = mesh->vertices;
+                for (const auto& tri : mesh->triangles) {
+                    if (tri.triangleFlags.any(RE::BSNavmeshTriangle::TriangleFlag::kDeleted)) continue;
+                    if (tri.vertices[0] >= vertices.size() || tri.vertices[1] >= vertices.size() || tri.vertices[2] >= vertices.size()) continue;
+                    out.push_back({vertices[tri.vertices[0]].location, vertices[tri.vertices[1]].location, vertices[tri.vertices[2]].location});
+                }
+            }
+            return out;
+        }
+
+        // How far a point is from a piece of floor, seen from above (squared): nothing when it stands over it.
+        float OffGround2(const Ground& g, float x, float y) {
+            const auto side = [&](const RE::NiPoint3& p, const RE::NiPoint3& q) { return (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x); };
+            const float s0 = side(g.a, g.b), s1 = side(g.b, g.c), s2 = side(g.c, g.a);
+            if ((s0 >= 0.0f && s1 >= 0.0f && s2 >= 0.0f) || (s0 <= 0.0f && s1 <= 0.0f && s2 <= 0.0f)) return 0.0f;
+            const auto edge = [&](const RE::NiPoint3& p, const RE::NiPoint3& q) {
+                const float ex = q.x - p.x, ey = q.y - p.y;
+                const float len2 = ex * ex + ey * ey;
+                const float t = len2 > 0.0f ? std::clamp(((x - p.x) * ex + (y - p.y) * ey) / len2, 0.0f, 1.0f) : 0.0f;
+                const float dx = x - (p.x + ex * t), dy = y - (p.y + ey * t);
+                return dx * dx + dy * dy;
+            };
+            return std::min({edge(g.a, g.b), edge(g.b, g.c), edge(g.c, g.a)});
+        }
+
+        // Whether a hand reaches something from where a person can stand: floor within a step of it to the side, and
+        // the thing neither under that floor nor over a head. A cell with no floor on record says nothing: taken as yes.
+        bool InReach(const std::vector<Ground>& ground, const RE::NiPoint3& at) {
+            if (ground.empty()) return true;
+            for (const auto& g : ground) {
+                const float up = at.z - (g.a.z + g.b.z + g.c.z) / 3.0f;
+                if (up < -40.0f || up > 200.0f) continue;
+                if (OffGround2(g, at.x, at.y) <= 110.0f * 110.0f) return true;
+            }
+            return false;
+        }
+
         Spot HidingSpot(RE::TESObjectCELL* cell, RE::Actor* owner) {
-            Spot best;
-            int bestScore = -1;
+            struct Holds {
+                RE::TESObjectREFR* ref;
+                bool open;   // not locked: a story is not to hang on a lockpick
+                bool own;    // the game names them, not their household, as its owner
+            };
+            std::vector<Holds> keeps, empties;
             RE::TESObjectREFR* bed = nullptr;
+            bool bedOwn = false;
+            RE::TESObjectREFR* anyBed = nullptr;
+            if (!cell || !owner) return {};
             auto* cellOwner = cell->GetOwner();
+            auto* ownerBase = owner->GetActorBase();
             cell->ForEachReference([&](RE::TESObjectREFR* ref) {
                 if (!ref || ref->IsDisabled() || ref->IsDeleted()) return RE::BSContainer::ForEachResult::kContinue;
                 auto* base = ref->GetBaseObject();
@@ -1669,27 +1746,46 @@ namespace IntelEngine {
                 if (!base || (!base->Is(RE::FormType::Container) && !base->Is(RE::FormType::Furniture))) return RE::BSContainer::ForEachResult::kContinue;
                 auto* refOwner = ref->GetOwner();
                 const bool theirs = OwnedBy(refOwner, owner) || (!refOwner && OwnedBy(cellOwner, owner));
-                if (!theirs) return RE::BSContainer::ForEachResult::kContinue;
+                auto* named = ref->extraList.GetByType<RE::ExtraOwnership>();
+                const bool own = named && named->owner && ownerBase && named->owner == ownerBase;
                 if (auto* container = base->As<RE::TESObjectCONT>()) {
-                    if (container->data.flags.any(RE::CONT_DATA::Flag::kRespawn)) return RE::BSContainer::ForEachResult::kContinue;
-                    if (ref->extraList.HasType<RE::ExtraAliasInstanceArray>()) return RE::BSContainer::ForEachResult::kContinue;
-                    int score = 1;
-                    if (!ref->IsLocked()) score += 4;
-                    if (OwnedBy(refOwner, owner)) score += 2;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        best.ref = ref;
+                    if (!theirs || ref->extraList.HasType<RE::ExtraAliasInstanceArray>()) return RE::BSContainer::ForEachResult::kContinue;
+                    const bool respawns = container->data.flags.any(RE::CONT_DATA::Flag::kRespawn);
+                    (respawns ? empties : keeps).push_back({ref, !ref->IsLocked(), own});
+                } else if ((theirs || !anyBed) && CellAnalyzer::GetSingleton()->IsBedFurniture(ref)) {
+                    if (!anyBed) anyBed = ref;
+                    if (OwnedBy(refOwner, owner) && (!bed || (own && !bedOwn))) {
+                        bed = ref;
+                        bedOwn = own;
                     }
-                } else if (!bed && OwnedBy(refOwner, owner) && CellAnalyzer::GetSingleton()->IsBedFurniture(ref)) {
-                    bed = ref;
                 }
                 return RE::BSContainer::ForEachResult::kContinue;
             });
-            if (!best.ref && bed) {
-                best.ref = bed;
-                best.floor = true;
-            }
-            return best;
+            const auto ground = GroundOf(cell);
+            const auto best = [&](const std::vector<Holds>& list) -> RE::TESObjectREFR* {
+                RE::TESObjectREFR* pick = nullptr;
+                float pickScore = 0.0f;
+                for (const auto& c : list) {
+                    const auto at = c.ref->GetPosition();
+                    if (!InReach(ground, at)) continue;
+                    float score = (c.open ? 0.0f : 200000.0f) + (c.own ? 0.0f : 100000.0f);
+                    if (bed) {
+                        // By their bed, and on its floor before the one above or below it.
+                        const auto by = bed->GetPosition();
+                        score += std::min(std::hypot(at.x - by.x, at.y - by.y) + 2.0f * std::abs(at.z - by.z), 90000.0f);
+                    }
+                    if (!pick || score < pickScore) {
+                        pick = c.ref;
+                        pickScore = score;
+                    }
+                }
+                return pick;
+            };
+            if (auto* held = best(keeps)) return {held, false};
+            if (bed) return {bed, true};
+            if (auto* held = best(empties)) return {held, false};
+            if (anyBed) return {anyBed, true};
+            return {};
         }
     }
 
@@ -1964,17 +2060,29 @@ namespace IntelEngine {
         // A prop hidden in someone's home goes there once the player is in it (its references are loaded only then);
         // nothing is put anywhere before the arc is taken on. The patterns hide their first prop with the culprit.
         const bool homeProp = a->pattern == A::Pattern::Thief || a->pattern == A::Pattern::Murder;
-        for (std::size_t p = 0; p < A::kProps && pending.plantProp < 0 && pending.homeOf; ++p) {
+        // Only while the player stands in the cell that was looked at (between two cells there is none, and what was
+        // known of the last one is still on record), and a home with nowhere to put it is searched once, not on
+        // every look.
+        const bool inChecked = cell && cell->GetFormID() == pending.checkedCell;
+        for (std::size_t p = 0; p < A::kProps && pending.plantProp < 0 && pending.homeOf && inChecked; ++p) {
             const std::uint8_t hider = tale ? a->propHome[p] : (homeProp && p == 0 ? static_cast<std::uint8_t>(A::RCulprit) : 0);
             if (!hider || hider != pending.homeOf || !a->propBase[p] || a->propAt[p]) continue;
+            if (pending.spotless == cell->GetFormID()) continue;
+            const auto spotStart = FrameClock::Now();
             const auto spot = HidingSpot(cell, actors[hider]);
-            if (!spot.ref) continue;
+            const double spotMs = std::chrono::duration<double, std::milli>(FrameClock::Now() - spotStart).count();
+            if (!spot.ref) {
+                pending.spotless = cell->GetFormID();
+                logger::warn("Arcs: #{} nowhere in {}'s home {:08X} to put '{}': no container and no bed within reach ({:.2f} ms of the game's frame)",
+                             id, NameOf(a->cast[hider]), cell->GetFormID(), a->propName[p], spotMs);
+                continue;
+            }
             pending.plantAt = spot.ref->GetFormID();
             pending.plantProp = static_cast<int>(p);
             pending.plantFloor = spot.floor;
             bits |= 1 << 24;
-            logger::info("Arcs: #{} '{}' goes {} {:08X} in {}'s home", id, a->propName[p], spot.floor ? "beside" : "into",
-                         spot.ref->GetFormID(), NameOf(a->cast[hider]));
+            logger::info("Arcs: #{} '{}' goes {} {:08X} in {}'s home ({:.2f} ms of the game's frame, once)", id, a->propName[p],
+                         spot.floor ? "beside" : "into", spot.ref->GetFormID(), NameOf(a->cast[hider]), spotMs);
         }
         // The journal's marker moves with what is in the game, for every kind of step (MarkerOf): the place on the map,
         // nothing while inside, the heart, the master, the body, the one held; a home's door until what is hidden there

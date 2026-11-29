@@ -226,8 +226,11 @@ static void Murder() {
 
 static void BookRules() {
     Book book;
+    Require(!book.Told(Pattern::Thief), "nothing told in a new book");
     const auto first = book.Plan(Make(Pattern::Thief, 100), 1.0f);
     Require(first != 0, "planned");
+    Require(book.Told(Pattern::Thief) && !book.Told(Pattern::Feud) && !book.Told(Pattern::Murder),
+            "a fixed story on record is told, the others are not");
     Require(book.Plan(Make(Pattern::Feud, 200), 1.0f) == 0, "one planned arc at a time");
     Require(book.Accept(first, 1.0f), "accepted");
     Require(book.Plan(Make(Pattern::Thief, 300), 1.1f) == 0, "the same kind of story not twice running");

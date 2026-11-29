@@ -102,7 +102,7 @@ def under_heading(name, prefix):
 STORY_TYPES = {'seek_player': 'typeSeekPlayer', 'informant': 'typeInformant', 'road_encounter': 'typeRoadEncounter',
                'message': 'typeMessage', 'quest': 'typeQuest', 'ambush': 'typeAmbush',
                'faction_ambush': 'typeFactionAmbush', 'stalker': 'typeStalker'}
-QUEST_KINDS = ['questCombat', 'questRescue', 'questFindItem', 'questFactionCombat', 'questFactionRescue', 'questFactionBattle']
+QUEST_KINDS = []   # the six switches for each kind of quest went in 4.0.2
 HOLD_KEYS = ['holdPolicySeekPlayer', 'holdPolicyInformant', 'holdPolicyRoadEncounter', 'holdPolicyMessage',
              'holdPolicyQuest', 'holdPolicyAmbush', 'holdPolicyStalker']
 
@@ -135,7 +135,7 @@ for key in STORY_TYPES.values():
 for key in QUEST_KINDS:
     oid = 'OID_Q' + key[1:]
     differ('MCM (under "Quest kinds")', oid, mcm.get(oid), under_heading(page[key], 'Quest kind: '))
-for heading in ('Story types', 'Quest kinds', page['dangerZonePolicy'], page['playerHomePolicy']) + tuple(page[k] for k in HOLD_KEYS):
+for heading in ('Story types', 'Quests', page['dangerZonePolicy'], page['playerHomePolicy']) + tuple(page[k] for k in HOLD_KEYS):
     if heading not in headers:
         problems.append(f'MCM: no heading {heading!r}')
 for name in NPC_POLICY:
@@ -203,8 +203,8 @@ for path in ('politics.enabled', 'politics.tick_interval_hours', 'politics.max_r
         found = (found[0], None)                    # these rows show their own unit and range hints
         expected = (written[path], None)
     differ('dashboard', path, found, expected)
-if 'Quest kinds' not in re.findall(r'<Accordion title="([^"]*)"', settings_src):
-    problems.append('dashboard: no section "Quest kinds"')
+if 'Quests' not in re.findall(r'<Accordion title="([^"]*)"', settings_src):
+    problems.append('dashboard: no section "Quests"')
 for label in (written['ui.dashboard_hotkey'], written['ui.dashboard_modifiers']):
     if f'>{label}</span>' not in settings_src:
         problems.append(f'dashboard: no row {label!r}')

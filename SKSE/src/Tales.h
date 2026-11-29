@@ -569,6 +569,50 @@ namespace IntelEngine::Tales {
             a.captive = static_cast<std::uint8_t>(role);
             a.captiveSite = slot;
         }
+        // Mended, not refused: one step frees someone, and nobody was marked as held. Who is freed the step says;
+        // where they are held is the step's own place when it names one, else the one place of the steps where
+        // someone may be held. A whole tale was lost to this slip (2026-11-29: written twice, thrown away twice, and
+        // the town's story fell back to a fixed one). Anything less plain stays an error and goes back to the author.
+        if (!a.captive && pendingHeld.empty() && tale.contains("steps") && tale["steps"].is_array()) {
+            const nlohmann::json* freeing = nullptr;
+            int frees = 0;
+            for (const auto& s : tale["steps"]) {
+                if (s.is_object() && Lower(Str(s, "do")) == "free") {
+                    freeing = &s;
+                    ++frees;
+                }
+            }
+            if (frees == 1) {
+                const auto whoKey = canon(Str(*freeing, "who").empty() ? Str(*freeing, "with") : Str(*freeing, "who"));
+                const auto roleIt = roleOf.find(whoKey);
+                const auto holding = [&](const std::string& raw) -> const Site* {
+                    auto key = Lower(Trim(raw));
+                    if (key.starts_with("in ")) key = Trim(key.substr(3));
+                    for (const auto& site : pool.sites) {
+                        if ((Lower(site.key) == key || Lower(site.name) == key) && SiteHolds(site.kind)) return &site;
+                    }
+                    return nullptr;
+                };
+                std::vector<const Site*> places;
+                if (const auto own = Str(*freeing, "place"); !own.empty()) {
+                    if (const auto* site = holding(own)) places.push_back(site);
+                } else {
+                    for (const auto& s : tale["steps"]) {
+                        const auto* site = s.is_object() ? holding(Str(s, "place")) : nullptr;
+                        if (site && std::find(places.begin(), places.end(), site) == places.end()) places.push_back(site);
+                    }
+                }
+                const auto known = byKey.find(whoKey);
+                if (roleIt != roleOf.end() && roleIt->second != A::RAsker && places.size() == 1 && known != byKey.end() && known->second &&
+                    known->second->canHold) {
+                    if (const auto slot = siteOf(places.front()->key, "steps: free")) {
+                        a.captive = static_cast<std::uint8_t>(roleIt->second);
+                        a.captiveSite = slot;
+                        r.notes += whoKey + " is freed in a step and was not marked as held: taken as held at " + places.front()->name + "\n";
+                    }
+                }
+            }
+        }
 
         // ---- the offer
         const auto& offer = tale.contains("offer") ? tale["offer"] : nlohmann::json::object();

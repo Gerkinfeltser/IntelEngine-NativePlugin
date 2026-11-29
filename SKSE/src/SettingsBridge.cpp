@@ -86,7 +86,7 @@ namespace IntelEngine::SettingsBridge {
                 Bool("typeMessage", "stories", "type_message", true, S, "Story type: a message is delivered", "",
                      kToggleStoryEvent, "message"),
                 Bool("typeQuest", "stories", "type_quest", true, S, "Story type: someone has work for you",
-                     "People who need your help. Off: nobody brings you their trouble, and no story of the town begins.",
+                     "People who need your help: what someone asks of you in talk, a quest, a story of the town. Off: none of it begins and nothing new goes into your journal; what is open already goes on.",
                      kToggleStoryEvent, "quest"),
                 Bool("typeAmbush", "stories", "type_ambush", true, S, "Story type: an ambush",
                      "Someone with a grudge lies in wait on the road. Off: no ambush inside a town's story either.", kToggleStoryEvent, "ambush"),
@@ -140,14 +140,8 @@ namespace IntelEngine::SettingsBridge {
                 Choice("holdPolicyStalker", "stories", "reach_stalker", kHoldPolicy, 1, SH, "Someone follows you unseen", kHoldShort),
 
                 // ── Stories: quests ──
-                Bool("questCombat", "stories", "quest_combat", true, SQ, "Quest kind: clear out enemies",
-                     "A bounty on what lives at a place. Off: no bounty, and no master of a place to kill inside a town's story."),
-                Bool("questRescue", "stories", "quest_rescue", true, SQ, "Quest kind: rescue someone",
-                     "Someone of the town held at a place out in the world. Off: nobody is held in a story."),
-                Bool("questFindItem", "stories", "quest_find_item", true, SQ, "Quest kind: find an item", "A keepsake lost at a place. Off: no keepsake hunt."),
-                Bool("questFactionCombat", "stories", "quest_faction_combat", true, SQ, "Quest kind: fight a faction's enemies", ""),
-                Bool("questFactionRescue", "stories", "quest_faction_rescue", true, SQ, "Quest kind: rescue for a faction", ""),
-                Bool("questFactionBattle", "stories", "quest_faction_battle", true, SQ, "Quest kind: join a faction's battle", ""),
+                // No switch for each kind of quest any more (4.0.2): with stories written for the town, a kind is one
+                // step in a story, and "Story type: someone has work for you" decides whether anything new comes.
                 Num(Kind::Float, "questTimeoutDays", "stories", "quest_timeout_days", 1, 30, 1, SQ, "Quest expires after (days)",
                     "A quest of the dungeon master's own that you were offered and did not finish ends after this many days. A story of the town says in its offer how long it waits."),
 

@@ -294,7 +294,7 @@ What a conversion would need:
 | IntelEngine_MCM.psc:1486 | A faction that holds you for an enemy (standing -40 or worse) sends men after you on the road, now and then. Never while you are with somebody, resting or settled somewhere. The Director and the log call this type "Faction Ambush". | SetInfoText |
 | IntelEngine_MCM.psc:1488 | Someone shadows you from a distance, out of doors. Off: nobody does inside a town's story either. The Director and the log call this type "Stalker". | SetInfoText |
 | IntelEngine_MCM.psc:1490 | NPC delivers a verbal message, optionally with a meeting invitation. The Director and the log call this type "Message". | SetInfoText |
-| IntelEngine_MCM.psc:1492 | People who need your help. Off: nobody brings you their trouble, and no story of the town begins. The Director and the log call this type "Quest". | SetInfoText |
+| IntelEngine_MCM.psc:1492 | People who need your help: what someone asks of you in talk, a quest, a story of the town. Off: none of it begins and nothing new goes into your journal; what is open already goes on. The Director and the log call this type "Quest". | SetInfoText |
 | IntelEngine_MCM.psc:1494 | Two NPCs interact: argue, trade, train, bond. Visible or off-screen. The Director and the log call this type "NPC Interaction". | SetInfoText |
 | IntelEngine_MCM.psc:1496 | One NPC shares a rumor about a third party with another NPC. The Director and the log call this type "NPC Gossip". | SetInfoText |
 | IntelEngine_MCM.psc:1498 | Force restart all monitoring loops. Use if story ticks seem frozen or NPCs stop acting. | SetInfoText |
@@ -404,7 +404,7 @@ translated without a separate label. Whether SkyrimNet can show a manifest in an
 | manifest.yaml:154 | Story type: a meeting on the road | setting name |
 | manifest.yaml:160 | Story type: a message is delivered | setting name |
 | manifest.yaml:166 | Story type: someone has work for you | setting name |
-| manifest.yaml:169 | People who need your help. Off: nobody brings you their trouble, and no story of the town begins. | help text |
+| manifest.yaml:169 | People who need your help: what someone asks of you in talk, a quest, a story of the town. Off: none of it begins and nothing new goes into your journal; what is open already goes on. | help text |
 | manifest.yaml:173 | Story type: an ambush | setting name |
 | manifest.yaml:176 | Someone with a grudge lies in wait on the road. Off: no ambush inside a town's story either. | help text |
 | manifest.yaml:180 | Story type: a faction's patrol hunts you | setting name |

@@ -402,21 +402,8 @@ function SettingsTab({ config, storyTypes, onSettingChange, pluginConfig, onPlug
         />
       </Accordion>
 
-      {/* Quest Types */}
-      <Accordion title="Quest kinds" isOpen={openSections.quests} onToggle={() => toggle('quests')}>
-        <ToggleRow label="Clear out enemies" value={config.questCombat} onChange={v => onSettingChange('questCombat', v)}
-          hint="A bounty on what lives at a place. Off: no bounty, and no master of a place to kill inside a town&apos;s story." />
-        <ToggleRow label="Rescue someone" value={config.questRescue} onChange={v => onSettingChange('questRescue', v)}
-          hint="Someone of the town held at a place out in the world. Off: nobody is held in a story." />
-        <ToggleRow label="Find an item" value={config.questFindItem} onChange={v => onSettingChange('questFindItem', v)}
-          hint="A keepsake lost at a place. Off: no keepsake hunt." />
-        <ToggleRow label="Fight a faction's enemies" value={config.questFactionCombat} onChange={v => onSettingChange('questFactionCombat', v)}
-          hint="Clear out hostile faction soldiers at a location. Rewards faction standing." />
-        <ToggleRow label="Rescue for a faction" value={config.questFactionRescue} onChange={v => onSettingChange('questFactionRescue', v)}
-          hint="Rescue a captive from hostile faction soldiers. At Classic it rewards faction standing; above Classic it becomes a story of the town about someone held, with no faction standing." />
-        <ToggleRow label="Join a faction's battle" value={config.questFactionBattle} onChange={v => onSettingChange('questFactionBattle', v)}
-          hint="A faction you hold a rank with calls you to its line when its armies gather: a journal entry, the place marked. Off: nobody calls you, and no faction asks you to a battle." />
-        {/* No "Allow NPC Death (Rescue)" switch: nothing reads the setting, a rescue's victim is always kept alive. */}
+      {/* Quests */}
+      <Accordion title="Quests" isOpen={openSections.quests} onToggle={() => toggle('quests')}>
         <SliderRow
           label="Quest expires after"
           value={config.questTimeoutDays}
