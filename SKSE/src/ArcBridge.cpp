@@ -1714,80 +1714,213 @@ namespace IntelEngine {
             return std::min({edge(g.a, g.b), edge(g.b, g.c), edge(g.c, g.a)});
         }
 
-        // Whether a hand reaches something from where a person can stand: floor within a step of it to the side, and
-        // the thing neither under that floor nor over a head. A cell with no floor on record says nothing: taken as yes.
-        bool InReach(const std::vector<Ground>& ground, const RE::NiPoint3& at) {
+        // Whether something stands on the floor people walk on: a level piece of it under or right beside the thing,
+        // at the thing's own height. A cell with no floor on record says nothing: taken as yes.
+        //
+        // The first rule (4.0.2) asked only for walkable ground within a step to the side and up to two hundred units
+        // below. In the shop it was written for, on its player's load order, that took a sack lying two metres over
+        // the shop floor by the stairs: the stairs' own triangles run close under it, and no hand reaches it
+        // ("the circlet of hulda is impossible to get to as I cant reach it", 2026-11-29). Near the floor's mesh is
+        // not within reach. So: a level triangle (stairs are not a floor to stand a chest on), the thing standing on
+        // it, not over it (a sack on a shelf, a table or a ledge is out), close to the side.
+        bool OnFloor(const std::vector<Ground>& ground, const RE::NiPoint3& at) {
             if (ground.empty()) return true;
             for (const auto& g : ground) {
-                const float up = at.z - (g.a.z + g.b.z + g.c.z) / 3.0f;
-                if (up < -40.0f || up > 200.0f) continue;
-                if (OffGround2(g, at.x, at.y) <= 110.0f * 110.0f) return true;
+                const float low = std::min({g.a.z, g.b.z, g.c.z}), high = std::max({g.a.z, g.b.z, g.c.z});
+                if (high - low > 12.0f) continue;
+                const float up = at.z - (low + high) * 0.5f;
+                if (up < -20.0f || up > 45.0f) continue;
+                if (OffGround2(g, at.x, at.y) <= 90.0f * 90.0f) return true;
             }
             return false;
         }
 
-        Spot HidingSpot(RE::TESObjectCELL* cell, RE::Actor* owner) {
-            struct Holds {
-                RE::TESObjectREFR* ref;
-                bool open;   // not locked: a story is not to hang on a lockpick
-                bool own;    // the game names them, not their household, as its owner
-            };
-            std::vector<Holds> keeps, empties;
-            RE::TESObjectREFR* bed = nullptr;
-            bool bedOwn = false;
-            RE::TESObjectREFR* anyBed = nullptr;
-            if (!cell || !owner) return {};
+        // How far something is from a bed, the floors between them counted double.
+        float FromBed(const RE::NiPoint3& at, const RE::NiPoint3& bed) {
+            return std::hypot(at.x - bed.x, at.y - bed.y) + 2.0f * std::abs(at.z - bed.z);
+        }
+        constexpr float kByTheBed = 450.0f;   // a household's container is "among their things" within this of their bed
+        constexpr float kHideLostSeconds = 20.0f;   // a place asked for and not taken within this is asked for anew
+    }
+
+// A pause of the search: when this frame's share has passed the limit, the rest waits for the next frame; a save
+// loaded in between ends it (what was asked is then forgotten with the save: Load, Revert).
+#define IE_HIDE_PAUSE(limit)                                                                                              if (share.Ms() > (limit)) {                                                                                               share.End();                                                                                                          co_await NextFrame{};                                                                                                 if (SlotTracker::GetSingleton()->loadGeneration.load(std::memory_order_relaxed) != generation) co_return;             share.Begin();                                                                                                    }
+
+    // The search for that place, a part a frame (FrameSpread.h). Everything that stands in the home is looked at, and a
+    // furnished shop on a large load order holds two thousand things: in one frame that was 0.31 to 0.50 ms on the
+    // same save, run for run (2,171 things, 2026-11-29; the game's thread is slow right behind a door or a load, when
+    // this runs), and with the look that asked for it 0.63 to 0.70 ms. So the look only asks; the search takes a
+    // share of each of the next few frames, never the asking one's, and the look after finds the answer waiting
+    // (m_hide). Nothing of the game is held across a frame but form ids. The player gone from the home, or another
+    // save loaded: nobody waits for the answer, and it is dropped.
+    FrameJob ArcBridge::FindHidingSpot(std::uint32_t story, int prop, RE::FormID cellId, RE::FormID ownerRef) {
+        constexpr double kShareMs = 0.15;   // of one frame, then the rest waits for the next
+        const auto generation = SlotTracker::GetSingleton()->loadGeneration.load(std::memory_order_relaxed);
+        FrameShare share;
+        struct Holds {
+            RE::FormID ref;
+            bool open;   // not locked: a story is not to hang on a lockpick
+            bool own;    // the game names them, not their household, as its owner
+        };
+        std::vector<Holds> keeps, empties;
+        std::vector<RE::FormID> unmarked;   // furniture without the game's mark of a bed
+        RE::FormID bed = 0, anyBed = 0;
+        bool bedOwn = false;
+        std::size_t seen = 0;
+        const auto here = [cellId]() -> RE::TESObjectCELL* {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* cell = player ? player->GetParentCell() : nullptr;
+            return cell && cell->GetFormID() == cellId ? cell : nullptr;
+        };
+        const auto drop = [this, story, prop, cellId] {
+            std::scoped_lock lock(m_mutex);
+            if (m_hide.story == story && m_hide.prop == prop && m_hide.cell == cellId && !m_hide.done) m_hide = HideSearch{};
+        };
+        IE_HIDE_PAUSE(-1.0)
+        // What stands in the home: containers of theirs, and beds.
+        for (bool more = true; more;) {
+            auto* cell = here();
+            auto* owner = RE::TESForm::LookupByID<RE::Actor>(ownerRef);
+            if (!cell || !owner) {
+                drop();
+                co_return;
+            }
             auto* cellOwner = cell->GetOwner();
             auto* ownerBase = owner->GetActorBase();
-            cell->ForEachReference([&](RE::TESObjectREFR* ref) {
-                if (!ref || ref->IsDisabled() || ref->IsDeleted()) return RE::BSContainer::ForEachResult::kContinue;
-                auto* base = ref->GetBaseObject();
-                // Only a container or a bed can be the spot: the rest is not asked who owns it (the dear part).
-                if (!base || (!base->Is(RE::FormType::Container) && !base->Is(RE::FormType::Furniture))) return RE::BSContainer::ForEachResult::kContinue;
-                auto* refOwner = ref->GetOwner();
-                const bool theirs = OwnedBy(refOwner, owner) || (!refOwner && OwnedBy(cellOwner, owner));
-                auto* named = ref->extraList.GetByType<RE::ExtraOwnership>();
-                const bool own = named && named->owner && ownerBase && named->owner == ownerBase;
-                if (auto* container = base->As<RE::TESObjectCONT>()) {
-                    if (!theirs || ref->extraList.HasType<RE::ExtraAliasInstanceArray>()) return RE::BSContainer::ForEachResult::kContinue;
-                    const bool respawns = container->data.flags.any(RE::CONT_DATA::Flag::kRespawn);
-                    (respawns ? empties : keeps).push_back({ref, !ref->IsLocked(), own});
-                } else if ((theirs || !anyBed) && CellAnalyzer::GetSingleton()->IsBedFurniture(ref)) {
-                    if (!anyBed) anyBed = ref;
+            more = false;
+            {
+                auto& data = cell->GetRuntimeData();
+                RE::BSSpinLockGuard locker(data.spinLock);
+                std::size_t at = 0;
+                for (const auto& held : data.references) {
+                    if (at < seen) {
+                        ++at;
+                        continue;
+                    }
+                    if ((at & 15u) == 0 && at != seen && share.Ms() > kShareMs) {
+                        more = true;
+                        break;
+                    }
+                    ++at;
+                    auto* ref = held.get();
+                    if (!ref || ref->IsDisabled() || ref->IsDeleted()) continue;
+                    auto* base = ref->GetBaseObject();
+                    // Only a container or a bed can be the spot: the rest is not asked who owns it (the dear part).
+                    if (!base || (!base->Is(RE::FormType::Container) && !base->Is(RE::FormType::Furniture))) continue;
+                    // A bed is known by the game's own mark (furniture one can sleep in), and only beds are asked who
+                    // owns them: asking every chair and bench of a furnished shop for its owner, and its name for the
+                    // word "bed", was a third of what the search cost there. What has no mark is looked at by name
+                    // only when no bed was found at all.
+                    auto* furniture = base->As<RE::TESFurniture>();
+                    if (furniture && !furniture->furnFlags.any(RE::TESFurniture::ActiveMarker::kCanSleep)) {
+                        unmarked.push_back(ref->GetFormID());
+                        continue;
+                    }
+                    auto* refOwner = ref->GetOwner();
+                    const bool theirs = OwnedBy(refOwner, owner) || (!refOwner && OwnedBy(cellOwner, owner));
+                    auto* named = ref->extraList.GetByType<RE::ExtraOwnership>();
+                    const bool own = named && named->owner && ownerBase && named->owner == ownerBase;
+                    if (auto* container = base->As<RE::TESObjectCONT>()) {
+                        if (!theirs || ref->extraList.HasType<RE::ExtraAliasInstanceArray>()) continue;
+                        const bool respawns = container->data.flags.any(RE::CONT_DATA::Flag::kRespawn);
+                        (respawns ? empties : keeps).push_back({ref->GetFormID(), !ref->IsLocked(), own});
+                    } else {
+                        if (!anyBed) anyBed = ref->GetFormID();
+                        if (OwnedBy(refOwner, owner) && (!bed || (own && !bedOwn))) {
+                            bed = ref->GetFormID();
+                            bedOwn = own;
+                        }
+                    }
+                }
+                seen = at;
+            }
+            if (more) {
+                IE_HIDE_PAUSE(-1.0)
+            }
+        }
+        // No bed by the game's mark (a mod's bed without it): the furniture by its name.
+        if (!anyBed) {
+            for (std::size_t k = 0; k < unmarked.size();) {
+                auto* cell = here();
+                auto* owner = RE::TESForm::LookupByID<RE::Actor>(ownerRef);
+                if (!cell || !owner) {
+                    drop();
+                    co_return;
+                }
+                auto* ownerBase = owner->GetActorBase();
+                const std::size_t from = k;
+                for (; k < unmarked.size(); ++k) {
+                    if ((k & 7u) == 0 && k != from && share.Ms() > kShareMs) break;
+                    auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(unmarked[k]);
+                    if (!ref || ref->GetParentCell() != cell || !CellAnalyzer::GetSingleton()->IsBedFurniture(ref)) continue;
+                    if (!anyBed) anyBed = ref->GetFormID();
+                    auto* refOwner = ref->GetOwner();
+                    auto* named = ref->extraList.GetByType<RE::ExtraOwnership>();
+                    const bool own = named && named->owner && ownerBase && named->owner == ownerBase;
                     if (OwnedBy(refOwner, owner) && (!bed || (own && !bedOwn))) {
-                        bed = ref;
+                        bed = ref->GetFormID();
                         bedOwn = own;
                     }
                 }
-                return RE::BSContainer::ForEachResult::kContinue;
-            });
+                if (k < unmarked.size()) {
+                    IE_HIDE_PAUSE(-1.0)
+                }
+            }
+        }
+        IE_HIDE_PAUSE(kShareMs)
+        // The choice among them, by the floor of the home as it is now.
+        Spot spot;
+        if (auto* cell = here()) {
             const auto ground = GroundOf(cell);
+            const auto in = [cell](RE::FormID id) -> RE::TESObjectREFR* {
+                auto* ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(id) : nullptr;
+                return ref && ref->GetParentCell() == cell && !ref->IsDisabled() && !ref->IsDeleted() ? ref : nullptr;
+            };
+            auto* bedRef = in(bed);
             const auto best = [&](const std::vector<Holds>& list) -> RE::TESObjectREFR* {
                 RE::TESObjectREFR* pick = nullptr;
                 float pickScore = 0.0f;
                 for (const auto& c : list) {
-                    const auto at = c.ref->GetPosition();
-                    if (!InReach(ground, at)) continue;
+                    auto* ref = in(c.ref);
+                    if (!ref) continue;
+                    const auto at = ref->GetPosition();
+                    if (!OnFloor(ground, at)) continue;
                     float score = (c.open ? 0.0f : 200000.0f) + (c.own ? 0.0f : 100000.0f);
-                    if (bed) {
-                        // By their bed, and on its floor before the one above or below it.
-                        const auto by = bed->GetPosition();
-                        score += std::min(std::hypot(at.x - by.x, at.y - by.y) + 2.0f * std::abs(at.z - by.z), 90000.0f);
+                    if (bedRef) {
+                        // By their bed, and on its floor before the one above or below it. What is the household's and
+                        // not theirs by name counts only near their bed: across a shop it is somebody else's corner,
+                        // and the thing lies by their bed instead.
+                        const float away = FromBed(at, bedRef->GetPosition());   // (`far` is a macro of windows.h)
+                        if (!c.own && away > kByTheBed) continue;
+                        score += std::min(away, 90000.0f);
                     }
                     if (!pick || score < pickScore) {
-                        pick = c.ref;
+                        pick = ref;
                         pickScore = score;
                     }
                 }
                 return pick;
             };
-            if (auto* held = best(keeps)) return {held, false};
-            if (bed) return {bed, true};
-            if (auto* held = best(empties)) return {held, false};
-            if (anyBed) return {anyBed, true};
-            return {};
+            if (auto* held = best(keeps)) spot = {held, false};
+            else if (bedRef) spot = {bedRef, true};
+            else if (auto* empty = best(empties)) spot = {empty, false};
+            else if (auto* any = in(anyBed)) spot = {any, true};
+        } else {
+            drop();
+            co_return;
         }
+        share.End();
+        std::scoped_lock lock(m_mutex);
+        if (m_hide.story != story || m_hide.prop != prop || m_hide.cell != cellId || m_hide.done) co_return;
+        m_hide.done = true;
+        m_hide.spot = spot.ref ? spot.ref->GetFormID() : 0u;
+        m_hide.floor = spot.floor;
+        m_hide.things = seen;
+        m_hide.frames = share.frames - 1;   // the asking look's frame gave nothing
+        m_hide.worst = share.worst;
     }
+#undef IE_HIDE_PAUSE
 
     namespace {
         // What the player may hand over on this node, and to whom: a Give node's prop to its person, or a Handed
@@ -1819,6 +1952,130 @@ namespace IntelEngine {
         if (!a || !A::IsOpen(*a)) return 0;
         FrameClock cost("Arcs: a look at a story", g_lookCost, began);
         auto& pending = m_pending[id];
+        auto* cell = player->GetParentCell();
+        const bool tale = a->pattern == A::Pattern::Tale;
+        // A prop hidden in someone's home goes there once the player is in it (its references are loaded only then);
+        // nothing is put anywhere before the arc is taken on. The patterns hide their first prop with the culprit.
+        //
+        // That is a look of its own: it does this and nothing else, and the story's own watch waits for the next one,
+        // two seconds on. Finding the place means going through everything that stands in the home, which is not one
+        // frame's work (FindHidingSpot): the look asks, and a later look takes the answer. Only while the player
+        // stands in a cell that an earlier look has read (whose home it is: that reading is a frame's work as well),
+        // and a home with nowhere to put it is searched once, not on every look.
+        if (cell && cell->GetFormID() == pending.checkedCell && pending.homeOf && pending.plantProp < 0) {
+            const bool homeProp = a->pattern == A::Pattern::Thief || a->pattern == A::Pattern::Murder;
+            const RE::FormID cellId = cell->GetFormID();
+            bool worked = false;
+            std::int32_t signal = 0;
+            for (std::size_t p = 0; p < A::kProps && !worked; ++p) {
+                const std::uint8_t hider = tale ? a->propHome[p] : (homeProp && p == 0 ? static_cast<std::uint8_t>(A::RCulprit) : 0);
+                if (!hider || hider != pending.homeOf || !a->propBase[p]) continue;
+                if (a->propAt[p] ? pending.mended == cellId : pending.spotless == cellId) continue;
+                // Put somewhere in this home earlier, where no hand takes it (a sack up by the stairs, from the first
+                // rule; or the place was moved since): hidden anew. Looked at once each time the player walks in, and
+                // only while it is still in there. Looks of their own again: one finds it out of reach and asks where
+                // it goes instead, one takes the answer, one takes it out and has it put there. Until it lies in its
+                // new place the record, and with it the journal's marker, stays on the old one.
+                if (a->propAt[p] && pending.moveProp == static_cast<int>(p) && pending.moveTo) {
+                    auto* was = RE::TESForm::LookupByID<RE::TESObjectREFR>(a->propAt[p]);
+                    const auto found = was ? FindStamped(was, a->propBase[p], a->propName[p]) : Stamped{};
+                    pending.mended = cellId;
+                    pending.moveProp = -1;
+                    worked = true;
+                    if (!found.object) {
+                        pending.moveTo = 0;
+                        logger::info("Arcs: #{} '{}' is no longer in {:08X}: left as it is", id, a->propName[p], a->propAt[p]);
+                        continue;
+                    }
+                    was->RemoveItem(found.object, 1, RE::ITEM_REMOVE_REASON::kRemove, found.extra, nullptr);
+                    pending.plantAt = pending.moveTo;
+                    pending.plantProp = static_cast<int>(p);
+                    pending.plantFloor = pending.moveFloor;
+                    pending.moveTo = 0;
+                    signal |= 1 << 24;
+                    logger::info("Arcs: #{} '{}' taken out of {:08X}, to go {} {:08X}", id, a->propName[p], a->propAt[p],
+                                 pending.plantFloor ? "beside" : "into", pending.plantAt);
+                    continue;
+                }
+                // A place is being looked for (FindHidingSpot, a part a frame), for this thing or another story's: the
+                // look waits. One asked for and never answered (another save loaded on the way) is asked for anew.
+                const bool mine = m_hide.story == id && m_hide.prop == static_cast<int>(p) && m_hide.cell == cellId;
+                const bool live = m_hide.story != 0 && RealSeconds() - m_hide.asked <= kHideLostSeconds;
+                if (live && !(mine && m_hide.done)) {
+                    worked = true;
+                    break;
+                }
+                if (!(live && mine)) {
+                    // The floor of the home as the game has it. Right behind a door it may not be there yet, and with
+                    // no floor to go by everything would pass for standing on it: the next looks are waited for,
+                    // three at the most.
+                    const auto ground = GroundOf(cell);
+                    if (ground.empty() && pending.groundTries < 3) {
+                        ++pending.groundTries;
+                        break;
+                    }
+                    if (a->propAt[p]) {
+                        auto* was = RE::TESForm::LookupByID<RE::TESObjectREFR>(a->propAt[p]);
+                        auto* wasBase = was ? was->GetBaseObject() : nullptr;
+                        if (!was || was->As<RE::Actor>() || was->GetParentCell() != cell || !wasBase || !wasBase->Is(RE::FormType::Container)) {
+                            pending.mended = cellId;
+                            continue;
+                        }
+                        const bool reach = OnFloor(ground, was->GetPosition());
+                        const bool there = !reach && FindStamped(was, a->propBase[p], a->propName[p]).object != nullptr;
+                        if (reach || !there) {
+                            pending.mended = cellId;
+                            worked = true;
+                            logger::info("Arcs: #{} '{}' lies in {:08X}: {} ({} pieces of floor read)", id, a->propName[p], a->propAt[p],
+                                         reach ? "on the floor, within reach" : "out of reach, and no longer in there", ground.size());
+                            continue;
+                        }
+                    }
+                    m_hide = HideSearch{};
+                    m_hide.story = id;
+                    m_hide.prop = static_cast<int>(p);
+                    m_hide.cell = cellId;
+                    m_hide.asked = RealSeconds();
+                    worked = true;
+                    FindHidingSpot(id, static_cast<int>(p), cellId, a->cast[hider]);   // pauses at once: nothing of it in this frame
+                    break;
+                }
+                // The answer: a place, or none in this home.
+                const HideSearch got = m_hide;
+                m_hide = HideSearch{};
+                worked = true;
+                auto* spot = got.spot ? RE::TESForm::LookupByID<RE::TESObjectREFR>(got.spot) : nullptr;
+                if (spot && spot->GetParentCell() != cell) spot = nullptr;
+                if (a->propAt[p]) {
+                    const bool moves = spot && got.spot != a->propAt[p];
+                    if (moves) {
+                        pending.moveTo = got.spot;
+                        pending.moveFloor = got.floor;
+                        pending.moveProp = static_cast<int>(p);
+                    } else {
+                        pending.mended = cellId;
+                    }
+                    logger::info("Arcs: #{} '{}' lies in {:08X}, out of reach: {} ({} things of the home looked through in {} frames, {:.2f} ms of a frame at most)",
+                                 id, a->propName[p], a->propAt[p], moves ? "it is hidden anew on the next look" : "and no better place in this home",
+                                 got.things, got.frames, got.worst);
+                    continue;
+                }
+                if (!spot) {
+                    pending.spotless = cellId;
+                    logger::warn("Arcs: #{} nowhere in {}'s home {:08X} to put '{}': no container and no bed within reach ({} things looked through in {} frames, {:.2f} ms of a frame at most)",
+                                 id, NameOf(a->cast[hider]), cellId, a->propName[p], got.things, got.frames, got.worst);
+                    continue;
+                }
+                pending.plantAt = got.spot;
+                pending.plantProp = static_cast<int>(p);
+                pending.plantFloor = got.floor;
+                pending.mended = cellId;   // chosen for standing on the floor: not looked at again on this visit
+                signal |= 1 << 24;
+                logger::info("Arcs: #{} '{}' goes {} {:08X} in {}'s home ({} things of the home looked through in {} frames, {:.2f} ms of a frame at most)",
+                             id, a->propName[p], got.floor ? "beside" : "into", got.spot, NameOf(a->cast[hider]), got.things, got.frames, got.worst);
+            }
+            if (worked) return signal;
+        }
         A::Facts f;
         std::array<RE::Actor*, A::kRoles> actors{};
         const bool scene = RealSeconds() < pending.sceneUntil;
@@ -1851,11 +2108,17 @@ namespace IntelEngine {
             pending.visitAt = -1.0f;
             pending.lingering = false;
         }
-        auto* cell = player->GetParentCell();
-        const bool tale = a->pattern == A::Pattern::Tale;
         // Whose home of the cast this interior is, looked at once per cell the player enters (a scan of its beds).
+        // The look in which the player walked into a cell reads whose home it is (its beds, its door): that is work
+        // enough for one frame in a furnished shop (0.5 ms measured, 2026-11-29). What is hidden there is seen to from
+        // the next look on (above).
         if (cell && cell->GetFormID() != pending.checkedCell) {
             pending.checkedCell = cell->GetFormID();
+            pending.mended = 0;   // walked in anew: what lies here is looked at once more
+            pending.groundTries = 0;
+            pending.moveProp = -1;
+            pending.moveTo = 0;
+            if (m_hide.story == id) m_hide = HideSearch{};
             pending.homeOf = 0;
             pending.homeHere = false;
             if (cell->IsInteriorCell()) {
@@ -1868,7 +2131,10 @@ namespace IntelEngine {
                 pending.homeOf = wanted ? HomeOfCast(cell, *a, wanted) : 0;
                 pending.homeHere = !tale && pending.homeOf == A::RCulprit;
                 const double scanMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scanStart).count();
-                if (scanMs > 0.1) logger::info("Arcs: #{} whose home is {:08X}: {} ({:.2f} ms)", id, cell->GetFormID(), pending.homeOf, scanMs);
+                if (scanMs > 0.1) {
+                    logger::info("Arcs: #{} whose home is {:08X}: {} ({:.2f} ms)", id, cell->GetFormID(),
+                                 pending.homeOf ? NameOf(a->cast[pending.homeOf]) : std::string("nobody's of the story"), scanMs);
+                }
             }
         }
         if (a->scene) {
@@ -2056,33 +2322,6 @@ namespace IntelEngine {
                 if (pending.ambushDo) bits |= 1 << 13;
                 return bits;
             }
-        }
-        // A prop hidden in someone's home goes there once the player is in it (its references are loaded only then);
-        // nothing is put anywhere before the arc is taken on. The patterns hide their first prop with the culprit.
-        const bool homeProp = a->pattern == A::Pattern::Thief || a->pattern == A::Pattern::Murder;
-        // Only while the player stands in the cell that was looked at (between two cells there is none, and what was
-        // known of the last one is still on record), and a home with nowhere to put it is searched once, not on
-        // every look.
-        const bool inChecked = cell && cell->GetFormID() == pending.checkedCell;
-        for (std::size_t p = 0; p < A::kProps && pending.plantProp < 0 && pending.homeOf && inChecked; ++p) {
-            const std::uint8_t hider = tale ? a->propHome[p] : (homeProp && p == 0 ? static_cast<std::uint8_t>(A::RCulprit) : 0);
-            if (!hider || hider != pending.homeOf || !a->propBase[p] || a->propAt[p]) continue;
-            if (pending.spotless == cell->GetFormID()) continue;
-            const auto spotStart = FrameClock::Now();
-            const auto spot = HidingSpot(cell, actors[hider]);
-            const double spotMs = std::chrono::duration<double, std::milli>(FrameClock::Now() - spotStart).count();
-            if (!spot.ref) {
-                pending.spotless = cell->GetFormID();
-                logger::warn("Arcs: #{} nowhere in {}'s home {:08X} to put '{}': no container and no bed within reach ({:.2f} ms of the game's frame)",
-                             id, NameOf(a->cast[hider]), cell->GetFormID(), a->propName[p], spotMs);
-                continue;
-            }
-            pending.plantAt = spot.ref->GetFormID();
-            pending.plantProp = static_cast<int>(p);
-            pending.plantFloor = spot.floor;
-            bits |= 1 << 24;
-            logger::info("Arcs: #{} '{}' goes {} {:08X} in {}'s home ({:.2f} ms of the game's frame, once)", id, a->propName[p],
-                         spot.floor ? "beside" : "into", spot.ref->GetFormID(), NameOf(a->cast[hider]), spotMs);
         }
         // The journal's marker moves with what is in the game, for every kind of step (MarkerOf): the place on the map,
         // nothing while inside, the heart, the master, the body, the one held; a home's door until what is hidden there
@@ -3305,7 +3544,21 @@ namespace IntelEngine {
         pending.plantAt = 0;
         if (!a || prop < 0 || prop >= static_cast<int>(A::kProps) || !at) return;
         a->propAt[static_cast<std::size_t>(prop)] = at->GetFormID();
-        logger::info("Arcs: #{} '{}' is at {:08X}", id, a->propName[static_cast<std::size_t>(prop)], at->GetFormID());
+        // In somebody's container it is still the player's own, by its own mark: taking it back is no theft, whoever
+        // the container belongs to ("these containers shouldnt maybe count as stealing"). The script marks it before
+        // it puts it in; what came in without the mark is marked here.
+        std::string whose;
+        if (!at->As<RE::Actor>()) {
+            const auto p = static_cast<std::size_t>(prop);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* playerBase = player ? player->GetActorBase() : nullptr;
+            if (const auto found = FindStamped(at, a->propBase[p], a->propName[p]); found.extra && playerBase) {
+                const bool was = found.extra->GetOwner() == playerBase;
+                if (!was) found.extra->SetOwner(playerBase);
+                whose = was ? ", the player's own" : ", marked the player's own now (it had come in without its owner)";
+            }
+        }
+        logger::info("Arcs: #{} '{}' is at {:08X}{}", id, a->propName[static_cast<std::size_t>(prop)], at->GetFormID(), whose);
     }
 
     // ------------------------------------------------------------------ fields for the script
@@ -4031,6 +4284,7 @@ namespace IntelEngine {
         std::scoped_lock lock(m_mutex);
         m_book = std::move(book);
         m_pending.clear();
+        m_hide = HideSearch{};
         m_reconciled = false;
         m_loadedAt = std::chrono::steady_clock::now();
         logger::info("Arcs: loaded {} ({} open)", m_book.all.size(), m_book.Count(A::Phase::Open));
@@ -4052,6 +4306,7 @@ namespace IntelEngine {
         }
         m_book = A::Book{};
         m_pending.clear();
+        m_hide = HideSearch{};
         m_paceTown = 0;                // another game: the town, and what began there, are not this game's
         m_paceBegunPlayed = -1.0;
         m_paceHeld = 0;

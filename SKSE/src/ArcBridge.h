@@ -327,6 +327,11 @@ namespace IntelEngine {
             float giveHold = -1.0f;
             float sceneUntil = -1.0f;    // real seconds: a scene among the cast in front of the player
             RE::FormID spotless = 0;     // a home searched for a place to hide a prop in, and none found: not searched again
+            RE::FormID mended = 0;       // a home in which what an earlier version hid was looked at for being within reach
+            std::uint8_t groundTries = 0;   // looks waited for the home's floor to be in the game
+            int moveProp = -1;           // a prop that lies out of reach here and goes to moveTo on the next look
+            RE::FormID moveTo = 0;
+            bool moveFloor = false;
             RE::FormID checkedCell = 0;  // the interior last looked at for the culprit's home, and what it was
             bool homeHere = false;
             std::uint8_t homeOf = 0;     // a tale: whose home that interior is (role), 0 = nobody's of the cast
@@ -398,6 +403,23 @@ namespace IntelEngine {
         FrameJob GatherTale(RE::Actor* asker, std::string written, std::optional<TaleSeed> seed, bool* answer);   // main thread
         /** The pacer's choosing of who comes with a story, a part a frame (the look that leads to it stays one frame). */
         FrameJob PaceChoose(RE::FormID townId, float now, double played);   // main thread
+        /** The place in someone's home where a story's thing is hidden, looked for a part a frame; the answer is left
+         *  in m_hide for the look that asked. */
+        FrameJob FindHidingSpot(std::uint32_t story, int prop, RE::FormID cellId, RE::FormID ownerRef);   // main thread
+        // One such search at a time: who asked, and the answer once it is there (under the lock).
+        struct HideSearch {
+            std::uint32_t story = 0;   // 0: none
+            int prop = -1;
+            RE::FormID cell = 0;
+            float asked = 0.0f;        // real seconds
+            bool done = false;
+            RE::FormID spot = 0;       // 0: nowhere in this home
+            bool floor = false;        // beside it (a bed), not into it
+            std::size_t things = 0;    // what stood in the home
+            int frames = 0;            // the frames it took a share of
+            double worst = 0.0;        // the largest share, in ms
+        };
+        HideSearch m_hide;
         void SendTale(std::shared_ptr<void> request, int attempt, std::string fix, std::string previous);   // any thread
         void TaleWritten(std::shared_ptr<void> request, int attempt, const std::string& text);              // main thread
         void SendOffer(std::uint32_t id, RE::Actor* asker);
